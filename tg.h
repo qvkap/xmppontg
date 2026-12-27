@@ -15,6 +15,7 @@ typedef struct {
     char text[4096];
     bool has_thread;
     int64_t thread_id;
+    char topic_name[128];
 } TgIncoming;
 
 typedef void (*tg_message_callback)(const TgIncoming *message, void *user_data);

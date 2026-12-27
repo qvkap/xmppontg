@@ -612,6 +612,14 @@ static void handle_telegram_message(
     memset(&incoming, 0, sizeof(incoming));
     incoming.has_thread = has_thread;
     incoming.thread_id = thread_id;
+    if (has_thread) {
+        yyjson_val *reply_for_topic = yyjson_obj_get(message_obj, "reply_to_message");
+        yyjson_val *created_obj = reply_for_topic ? yyjson_obj_get(reply_for_topic, "forum_topic_created") : NULL;
+        yyjson_val *topic_name_val = created_obj ? yyjson_obj_get(created_obj, "name") : NULL;
+        if (topic_name_val && yyjson_is_str(topic_name_val)) {
+            snprintf(incoming.topic_name, sizeof(incoming.topic_name), "%s", yyjson_get_str(topic_name_val));
+        }
+    }
     extract_display_name(from_user, incoming.display_name, sizeof(incoming.display_name));
 
     yyjson_val *caption_val = yyjson_obj_get(message_obj, "caption");

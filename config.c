@@ -181,6 +181,7 @@ int config_load(Config *config, const char *config_path) {
     copy_string(config->xmpp_nick, sizeof(config->xmpp_nick), "tg-bridge");
     config->xmpp_port = 5222;
     config->tg_prefix_topic_tag = true;
+    config->tg_allow_all_threads = true;
     config->tg_allow_general = true;
 
     int parse_result = ini_parse(config_path, ini_entry_handler, config);

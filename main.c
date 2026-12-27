@@ -163,9 +163,15 @@ static void on_telegram_incoming(const TgIncoming *message, void *user_data) {
         return;
     }
 
-    char tag_prefix[80] = {0};
-    if (topic_tag[0] != '\0') {
-        snprintf(tag_prefix, sizeof(tag_prefix), "%s ", topic_tag);
+    char tag_prefix[160] = {0};
+    if (message->has_thread) {
+        if (topic_tag[0] != '\0') {
+            snprintf(tag_prefix, sizeof(tag_prefix), "%s ", topic_tag);
+        } else if (message->topic_name[0] != '\0') {
+            snprintf(tag_prefix, sizeof(tag_prefix), "#%s ", message->topic_name);
+        } else {
+            snprintf(tag_prefix, sizeof(tag_prefix), "#topic_%lld ", (long long)message->thread_id);
+        }
     }
 
     if (message->is_file) {
