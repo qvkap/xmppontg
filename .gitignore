@@ -1,0 +1,5 @@
+.config
+xmpp_tg
+*.o
+*.log
+.DS_Store
