@@ -2,6 +2,10 @@
 
 bridge xmpp on tg
 
+## quick start
+
+curl -fsSL https://raw.githubusercontent.com/qvkap/xmppontg/main/install.sh | sh
+
 ## `.config`
 
 ```ini
