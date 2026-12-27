@@ -667,6 +667,9 @@ static void XMLCALL on_end_elem(void *ud, const XML_Char *name) {
                     fprintf(stderr, "xmpp omemo skipped (no key for rid=%u) from %s ns=%s sid=%u rids=[%s]\n",
                             c->omemo ? omemo_get_device_id(c->omemo) : 0,
                             c->stanza_from, c->omemo_ns, c->omemo_sid, c->omemo_rids);
+                    char reply[384];
+                    snprintf(reply, sizeof(reply), "%s: pls add me on contact! ):<", nick);
+                    xmpp_send_muc(c, room, reply, NULL);
                 } else {
                     const char *sender_jid = muc_map_get(c, nick);
                     if (!sender_jid) {
