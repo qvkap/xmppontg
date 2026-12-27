@@ -96,6 +96,8 @@ struct XmppClient {
     uint32_t omemo_sid;
     bool omemo_key_match;
     bool omemo_key_is_prekey;
+    char omemo_ns[64];
+    char omemo_rids[256];
     char omemo_key_buf[4096];
     char omemo_iv_buf[128];
     char omemo_payload_buf[16384];
@@ -417,6 +419,8 @@ static void XMLCALL on_start_elem(void *ud, const XML_Char *name, const XML_Char
         c->omemo_sid = 0;
         c->omemo_key_match = false;
         c->omemo_key_is_prekey = false;
+        c->omemo_ns[0] = '\0';
+        c->omemo_rids[0] = '\0';
         c->omemo_key_buf[0] = '\0';
         c->omemo_iv_buf[0] = '\0';
         c->omemo_payload_buf[0] = '\0';
@@ -446,16 +450,23 @@ static void XMLCALL on_start_elem(void *ud, const XML_Char *name, const XML_Char
             if (ns && (strcmp(ns, "eu.siacs.conversations.axolotl") == 0 ||
                        strcmp(ns, "urn:xmpp:omemo:2") == 0)) {
                 c->in_encrypted = true;
+                snprintf(c->omemo_ns, sizeof(c->omemo_ns), "%s", ns);
             }
         } else if (c->in_encrypted && strcmp(name, "header") == 0) {
             const char *sid = get_attr(atts, "sid");
             if (sid) c->omemo_sid = (uint32_t)strtoul(sid, NULL, 10);
         } else if (c->in_encrypted && strcmp(name, "key") == 0) {
             const char *rid = get_attr(atts, "rid");
+            if (rid) {
+                if (c->omemo_rids[0]) buf_append(c->omemo_rids, sizeof(c->omemo_rids), ",", 1);
+                buf_append(c->omemo_rids, sizeof(c->omemo_rids), rid, (int)strlen(rid));
+            }
             if (rid && c->omemo && (uint32_t)strtoul(rid, NULL, 10) == omemo_get_device_id(c->omemo)) {
                 c->in_omemo_key = true;
                 c->omemo_key_match = true;
-                c->omemo_key_buf[0] = '\0';
+                c->omemo_ns[0] = '\0';
+        c->omemo_rids[0] = '\0';
+        c->omemo_key_buf[0] = '\0';
                 const char *pk = get_attr(atts, "prekey");
                 c->omemo_key_is_prekey = (pk && (strcmp(pk, "true") == 0 || strcmp(pk, "1") == 0));
             }
@@ -653,7 +664,9 @@ static void XMLCALL on_end_elem(void *ud, const XML_Char *name) {
             if (c->in_encrypted) {
                 if (c->in_delay || !nick[0] || strcmp(nick, c->cfg->xmpp_nick) == 0) {
                 } else if (!c->omemo || !c->omemo_key_match || !c->omemo_payload_buf[0]) {
-                    fprintf(stderr, "xmpp omemo skipped (no key for our device) from %s\n", c->stanza_from);
+                    fprintf(stderr, "xmpp omemo skipped (no key for rid=%u) from %s ns=%s sid=%u rids=[%s]\n",
+                            c->omemo ? omemo_get_device_id(c->omemo) : 0,
+                            c->stanza_from, c->omemo_ns, c->omemo_sid, c->omemo_rids);
                 } else {
                     const char *sender_jid = muc_map_get(c, nick);
                     if (!sender_jid) {
