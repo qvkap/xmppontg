@@ -1,0 +1,35 @@
+name: build-and-release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libcurl4-openssl-dev libssl-dev libexpat1-dev \
+            libyyjson-dev libsignal-protocol-c-dev libsqlite3-dev
+
+      - name: build
+        run: make clean && make
+
+      - name: publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: latest
+          make_latest: "true"
+          files: xmpp_tg
