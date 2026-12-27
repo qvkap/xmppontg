@@ -583,6 +583,10 @@ static void handle_telegram_message(
         return;
     }
 
+    if (has_thread) {
+        return;
+    }
+
     yyjson_val *from_user = yyjson_obj_get(message_obj, "from");
     yyjson_val *is_bot_val = from_user ? yyjson_obj_get(from_user, "is_bot") : NULL;
     if (is_bot_val && yyjson_is_bool(is_bot_val) && yyjson_get_bool(is_bot_val)) {
