@@ -1,4 +1,5 @@
 .config
+omemo.db*
 xmpp_tg
 *.o
 *.log

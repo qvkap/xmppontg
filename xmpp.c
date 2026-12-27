@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "xmpp.h"
+#include "omemo.h"
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -62,6 +63,14 @@ struct XmppClient {
     bool joined_muc;
     bool disco_items_done;
     char upload_domain[256];
+    OmemoContext *omemo;
+
+    char muc_nicks[64][128];
+    char muc_jids[64][256];
+    int muc_map_count;
+
+    uint32_t pep_devices[32];
+    int pep_device_count;
 
     char scram_nonce[128];
     char scram_bare[512];
@@ -80,6 +89,16 @@ struct XmppClient {
     bool in_oob;
     bool in_oob_url;
     bool in_delay;
+    bool in_encrypted;
+    bool in_omemo_key;
+    bool in_omemo_iv;
+    bool in_omemo_payload;
+    uint32_t omemo_sid;
+    bool omemo_key_match;
+    bool omemo_key_is_prekey;
+    char omemo_key_buf[4096];
+    char omemo_iv_buf[128];
+    char omemo_payload_buf[16384];
     bool in_mechanism;
     bool in_challenge;
     bool in_success;
@@ -320,6 +339,46 @@ static void join_muc_room(XmppClient *c) {
     xmpp_raw_send(c, xml);
 }
 
+static void muc_map_set(XmppClient *c, const char *nick, const char *full_jid) {
+    if (!nick || !nick[0] || !full_jid || !full_jid[0]) return;
+    char bare[256];
+    snprintf(bare, sizeof(bare), "%s", full_jid);
+    char *slash = strchr(bare, '/');
+    if (slash) *slash = '\0';
+    for (int i = 0; i < c->muc_map_count; i++) {
+        if (strcmp(c->muc_nicks[i], nick) == 0) {
+            snprintf(c->muc_jids[i], sizeof(c->muc_jids[i]), "%s", bare);
+            return;
+        }
+    }
+    if (c->muc_map_count < 64) {
+        snprintf(c->muc_nicks[c->muc_map_count], sizeof(c->muc_nicks[0]), "%s", nick);
+        snprintf(c->muc_jids[c->muc_map_count], sizeof(c->muc_jids[0]), "%s", bare);
+        c->muc_map_count++;
+    }
+}
+
+static const char *muc_map_get(const XmppClient *c, const char *nick) {
+    for (int i = 0; i < c->muc_map_count; i++) {
+        if (strcmp(c->muc_nicks[i], nick) == 0) return c->muc_jids[i];
+    }
+    return NULL;
+}
+
+static void publish_omemo_keys(XmppClient *c) {
+    if (!c->omemo) return;
+    char bundle_xml[24576];
+    if (omemo_build_bundle_iq(c->omemo, "omemo_bundle_pub", bundle_xml, sizeof(bundle_xml)) > 0) {
+        xmpp_raw_send(c, bundle_xml);
+    }
+    c->pep_device_count = 0;
+    xmpp_raw_send(c,
+        "<iq type='get' id='omemo_dl_get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<items node='eu.siacs.conversations.axolotl.devicelist'/>"
+        "</pubsub></iq>");
+}
+
 static void discover_upload_service(XmppClient *c) {
     char xml[512];
     snprintf(xml, sizeof(xml),
@@ -351,6 +410,16 @@ static void XMLCALL on_start_elem(void *ud, const XML_Char *name, const XML_Char
         c->jid_buf[0] = '\0';
         c->error_cond[0] = '\0';
         c->in_delay = false;
+        c->in_encrypted = false;
+        c->in_omemo_key = false;
+        c->in_omemo_iv = false;
+        c->in_omemo_payload = false;
+        c->omemo_sid = 0;
+        c->omemo_key_match = false;
+        c->omemo_key_is_prekey = false;
+        c->omemo_key_buf[0] = '\0';
+        c->omemo_iv_buf[0] = '\0';
+        c->omemo_payload_buf[0] = '\0';
         c->in_challenge = (strcmp(name, "challenge") == 0);
         c->in_success = (strcmp(name, "success") == 0);
         c->in_failure = (strcmp(name, "failure") == 0);
@@ -372,7 +441,31 @@ static void XMLCALL on_start_elem(void *ud, const XML_Char *name, const XML_Char
     } else if (strcmp(c->stanza_name, "message") == 0) {
         if (strcmp(name, "body") == 0) c->in_body = true;
         else if (strcmp(name, "delay") == 0) c->in_delay = true;
-        else if (strcmp(name, "x") == 0) {
+        else if (strcmp(name, "encrypted") == 0) {
+            const char *ns = get_attr(atts, "xmlns");
+            if (ns && (strcmp(ns, "eu.siacs.conversations.axolotl") == 0 ||
+                       strcmp(ns, "urn:xmpp:omemo:2") == 0)) {
+                c->in_encrypted = true;
+            }
+        } else if (c->in_encrypted && strcmp(name, "header") == 0) {
+            const char *sid = get_attr(atts, "sid");
+            if (sid) c->omemo_sid = (uint32_t)strtoul(sid, NULL, 10);
+        } else if (c->in_encrypted && strcmp(name, "key") == 0) {
+            const char *rid = get_attr(atts, "rid");
+            if (rid && c->omemo && (uint32_t)strtoul(rid, NULL, 10) == omemo_get_device_id(c->omemo)) {
+                c->in_omemo_key = true;
+                c->omemo_key_match = true;
+                c->omemo_key_buf[0] = '\0';
+                const char *pk = get_attr(atts, "prekey");
+                c->omemo_key_is_prekey = (pk && (strcmp(pk, "true") == 0 || strcmp(pk, "1") == 0));
+            }
+        } else if (c->in_encrypted && strcmp(name, "iv") == 0) {
+            c->in_omemo_iv = true;
+            c->omemo_iv_buf[0] = '\0';
+        } else if (c->in_encrypted && strcmp(name, "payload") == 0) {
+            c->in_omemo_payload = true;
+            c->omemo_payload_buf[0] = '\0';
+        } else if (strcmp(name, "x") == 0) {
             const char *ns = get_attr(atts, "xmlns");
             if (ns && strcmp(ns, "jabber:x:oob") == 0) c->in_oob = true;
             if (ns && strcmp(ns, "jabber:x:delay") == 0) c->in_delay = true;
@@ -384,8 +477,19 @@ static void XMLCALL on_start_elem(void *ud, const XML_Char *name, const XML_Char
         if (ns && strcmp(ns, "urn:ietf:params:xml:ns:xmpp-stanzas") == 0) {
             snprintf(c->error_cond, sizeof(c->error_cond), "%s", name);
         }
+        if (strcmp(name, "item") == 0) {
+            const char *jid = get_attr(atts, "jid");
+            const char *slash = strchr(c->stanza_from, '/');
+            if (jid && slash) muc_map_set(c, slash + 1, jid);
+        }
     } else if (strcmp(c->stanza_name, "iq") == 0) {
         if (strcmp(name, "jid") == 0) c->in_jid = true;
+        else if (strcmp(c->stanza_id, "omemo_dl_get") == 0 && strcmp(name, "device") == 0) {
+            const char *id_attr = get_attr(atts, "id");
+            if (id_attr && c->pep_device_count < 32) {
+                c->pep_devices[c->pep_device_count++] = (uint32_t)strtoul(id_attr, NULL, 10);
+            }
+        }
         else if (strcmp(c->stanza_id, "disco_items_1") == 0 && strcmp(name, "item") == 0) {
             const char *jid = get_attr(atts, "jid");
             if (jid && !c->upload_domain[0]) {
@@ -423,6 +527,9 @@ static void XMLCALL on_char_data(void *ud, const XML_Char *s, int len) {
     if (c->in_mechanism) buf_append(c->mech_buf, sizeof(c->mech_buf), s, len);
     else if (c->in_challenge || c->in_success) buf_append(c->b64_buf, sizeof(c->b64_buf), s, len);
     else if (c->in_body) buf_append(c->body_buf, sizeof(c->body_buf), s, len);
+    else if (c->in_omemo_key) buf_append(c->omemo_key_buf, sizeof(c->omemo_key_buf), s, len);
+    else if (c->in_omemo_iv) buf_append(c->omemo_iv_buf, sizeof(c->omemo_iv_buf), s, len);
+    else if (c->in_omemo_payload) buf_append(c->omemo_payload_buf, sizeof(c->omemo_payload_buf), s, len);
     else if (c->in_oob_url) buf_append(c->oob_buf, sizeof(c->oob_buf), s, len);
     else if (c->in_jid) buf_append(c->jid_buf, sizeof(c->jid_buf), s, len);
     else if (c->in_put_header) buf_append(c->put_hdr_val, sizeof(c->put_hdr_val), s, len);
@@ -436,6 +543,9 @@ static void XMLCALL on_end_elem(void *ud, const XML_Char *name) {
         if (strcmp(c->mech_buf, "SCRAM-SHA-1") == 0) c->has_scram_sha1 = true;
         else if (strcmp(c->mech_buf, "PLAIN") == 0) c->has_plain = true;
     } else if (strcmp(name, "body") == 0) c->in_body = false;
+    else if (strcmp(name, "key") == 0) c->in_omemo_key = false;
+    else if (strcmp(name, "iv") == 0) c->in_omemo_iv = false;
+    else if (strcmp(name, "payload") == 0) c->in_omemo_payload = false;
     else if (strcmp(name, "url") == 0) c->in_oob_url = false;
     else if (strcmp(name, "x") == 0) c->in_oob = false;
     else if (strcmp(name, "jid") == 0) c->in_jid = false;
@@ -489,6 +599,20 @@ static void XMLCALL on_end_elem(void *ud, const XML_Char *name) {
                 xmpp_raw_send(c, "<presence/>");
                 join_muc_room(c);
                 discover_upload_service(c);
+                publish_omemo_keys(c);
+            } else if (strcmp(c->stanza_id, "omemo_dl_get") == 0 && c->omemo) {
+                char dl_xml[4096];
+                if (omemo_build_devicelist_iq(c->omemo, "omemo_dl_pub",
+                                              c->pep_devices, c->pep_device_count,
+                                              dl_xml, sizeof(dl_xml)) > 0) {
+                    xmpp_raw_send(c, dl_xml);
+                    fprintf(stderr, "xmpp omemo published devicelist (device_id=%u)\n",
+                            omemo_get_device_id(c->omemo));
+                }
+            } else if (strcmp(c->stanza_id, "omemo_bundle_pub") == 0) {
+                fprintf(stderr, "xmpp omemo bundle publish: %s\n", c->stanza_type);
+            } else if (strcmp(c->stanza_id, "omemo_dl_pub") == 0) {
+                fprintf(stderr, "xmpp omemo devicelist publish: %s\n", c->stanza_type);
             } else if (strcmp(c->stanza_type, "get") == 0 && strcmp(c->stanza_id, "") != 0) {
 
             }
@@ -517,16 +641,35 @@ static void XMLCALL on_end_elem(void *ud, const XML_Char *name) {
                 }
             }
         } else if (strcmp(name, "message") == 0 && strcmp(c->stanza_type, "groupchat") == 0) {
-            if (!c->in_delay && (c->body_buf[0] || c->oob_buf[0])) {
-                char room[256] = {0}, nick[256] = {0};
-                const char *slash = strchr(c->stanza_from, '/');
-                if (slash) {
-                    size_t rlen = (size_t)(slash - c->stanza_from);
-                    if (rlen >= sizeof(room)) rlen = sizeof(room) - 1;
-                    memcpy(room, c->stanza_from, rlen);
-                    room[rlen] = '\0';
-                    snprintf(nick, sizeof(nick), "%s", slash + 1);
+            char room[256] = {0}, nick[256] = {0};
+            const char *slash = strchr(c->stanza_from, '/');
+            if (slash) {
+                size_t rlen = (size_t)(slash - c->stanza_from);
+                if (rlen >= sizeof(room)) rlen = sizeof(room) - 1;
+                memcpy(room, c->stanza_from, rlen);
+                room[rlen] = '\0';
+                snprintf(nick, sizeof(nick), "%s", slash + 1);
+            }
+            if (c->in_encrypted) {
+                if (c->in_delay || !nick[0] || strcmp(nick, c->cfg->xmpp_nick) == 0) {
+                } else if (!c->omemo || !c->omemo_key_match || !c->omemo_payload_buf[0]) {
+                    fprintf(stderr, "xmpp omemo skipped (no key for our device) from %s\n", c->stanza_from);
+                } else {
+                    const char *sender_jid = muc_map_get(c, nick);
+                    if (!sender_jid) {
+                        fprintf(stderr, "xmpp omemo skipped (unknown bare jid) for %s\n", nick);
+                    } else {
+                        char plaintext[16384];
+                        if (omemo_decrypt_message(c->omemo, sender_jid, c->omemo_sid,
+                                                  c->omemo_key_buf, c->omemo_key_is_prekey,
+                                                  c->omemo_iv_buf, c->omemo_payload_buf,
+                                                  plaintext, sizeof(plaintext))) {
+                            fprintf(stderr, "xmpp omemo decrypted message from %s\n", nick);
+                            if (c->cb) c->cb(room, nick, plaintext, c->oob_buf, c->userdata);
+                        }
+                    }
                 }
+            } else if (!c->in_delay && (c->body_buf[0] || c->oob_buf[0])) {
                 if (nick[0] && strcmp(nick, c->cfg->xmpp_nick) != 0 && c->cb) {
                     c->cb(room, nick, c->body_buf, c->oob_buf, c->userdata);
                 }
@@ -549,7 +692,7 @@ static void reset_parser(XmppClient *c) {
     XML_SetCharacterDataHandler(c->parser, on_char_data);
     c->depth = 0;
     c->stanza_name[0] = '\0';
-    c->in_body = c->in_oob = c->in_oob_url = c->in_delay = false;
+    c->in_body = c->in_oob = c->in_oob_url = c->in_delay = c->in_encrypted = false;
     c->in_mechanism = c->in_challenge = c->in_success = c->in_failure = false;
     c->in_jid = c->in_put_header = false;
 }
@@ -601,6 +744,7 @@ XmppClient *xmpp_create(const Config *cfg, xmpp_muc_callback cb, void *userdata)
     c->sock = -1;
     c->ssl_ctx = SSL_CTX_new(TLS_client_method());
     SSL_CTX_set_default_verify_paths(c->ssl_ctx);
+    c->omemo = omemo_create("omemo.db");
     pthread_mutex_init(&c->write_mu, NULL);
     pthread_mutex_init(&c->slot_mu, NULL);
     pthread_cond_init(&c->slot_cv, NULL);
@@ -610,6 +754,7 @@ XmppClient *xmpp_create(const Config *cfg, xmpp_muc_callback cb, void *userdata)
 void xmpp_destroy(XmppClient *c) {
     if (!c) return;
     if (c->parser) XML_ParserFree(c->parser);
+    if (c->omemo) omemo_destroy(c->omemo);
     if (c->ssl) SSL_free(c->ssl);
     if (c->ssl_ctx) SSL_CTX_free(c->ssl_ctx);
     if (c->sock >= 0) close(c->sock);

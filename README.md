@@ -43,6 +43,6 @@ uses [inih](https://github.com/benhoyt/inih) thanks to Ben Hoyt
 
 ## build
 depends : cc, make, pkg-config, libcurl, pthread, yyjson
-`make`
+build : `make`
 
 licensed GPLv3 or later.

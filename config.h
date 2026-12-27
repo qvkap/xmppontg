@@ -37,6 +37,7 @@ typedef struct {
 
 typedef struct {
     char tg_bot_token[256];
+    char tg_api_base[256];
     int64_t tg_chat_id;
 
     char xmpp_jid[256];

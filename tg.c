@@ -135,7 +135,7 @@ static void extract_url_filename(const char *url, char *output, size_t output_si
 
 static bool tg_api_post_json(const Config *config, const char *method, const char *json_body, MemoryBuffer *response) {
     char api_url[512];
-    snprintf(api_url, sizeof(api_url), "https://api.telegram.org/bot%s/%s", config->tg_bot_token, method);
+    snprintf(api_url, sizeof(api_url), "%s/bot%s/%s", config->tg_api_base, config->tg_bot_token, method);
 
     CURL *curl_handle = curl_easy_init();
     if (!curl_handle) {
@@ -274,7 +274,7 @@ bool tg_send_url_file(
     const char *caption_to_send = (strlen(caption) <= 1024) ? caption : NULL;
 
     char api_url[512];
-    snprintf(api_url, sizeof(api_url), "https://api.telegram.org/bot%s/sendDocument", config->tg_bot_token);
+    snprintf(api_url, sizeof(api_url), "%s/bot%s/sendDocument", config->tg_api_base, config->tg_bot_token);
 
     CURL *upload_curl = curl_easy_init();
     if (!upload_curl) {
@@ -379,22 +379,58 @@ bool tg_download_file(
         extract_url_extension(remote_file_path, output_extension, extension_size);
     }
 
-    char download_url[1024];
-    snprintf(download_url, sizeof(download_url),
-             "https://api.telegram.org/file/bot%s/%s", config->tg_bot_token, remote_file_path);
-    yyjson_doc_free(json_doc);
-
     char temp_path[] = "/tmp/xmpp_tg_up_XXXXXX";
     int temp_fd = mkstemp(temp_path);
     if (temp_fd < 0) {
+        yyjson_doc_free(json_doc);
         return false;
     }
     FILE *temp_file = fdopen(temp_fd, "wb");
     if (!temp_file) {
         close(temp_fd);
         unlink(temp_path);
+        yyjson_doc_free(json_doc);
         return false;
     }
+
+    if (remote_file_path[0] == '/') {
+        FILE *local_source = fopen(remote_file_path, "rb");
+        yyjson_doc_free(json_doc);
+        if (!local_source) {
+            fclose(temp_file);
+            unlink(temp_path);
+            return false;
+        }
+        size_t copied_bytes = 0;
+        char copy_buffer[65536];
+        size_t read_bytes;
+        while ((read_bytes = fread(copy_buffer, 1, sizeof(copy_buffer), local_source)) > 0) {
+            if (copied_bytes + read_bytes > MAX_FILE_BYTES ||
+                fwrite(copy_buffer, 1, read_bytes, temp_file) != read_bytes) {
+                fclose(local_source);
+                fclose(temp_file);
+                unlink(temp_path);
+                return false;
+            }
+            copied_bytes += read_bytes;
+        }
+        fclose(local_source);
+        fclose(temp_file);
+        if (copied_bytes == 0) {
+            unlink(temp_path);
+            return false;
+        }
+        snprintf(output_path, path_size, "%s", temp_path);
+        if (output_size) {
+            *output_size = copied_bytes;
+        }
+        return true;
+    }
+
+    char download_url[1024];
+    snprintf(download_url, sizeof(download_url),
+             "%s/file/bot%s/%s", config->tg_api_base, config->tg_bot_token, remote_file_path);
+    yyjson_doc_free(json_doc);
 
     FileSink sink = { .file_pointer = temp_file, .bytes_written = 0, .max_bytes = MAX_FILE_BYTES };
     CURL *curl_handle = curl_easy_init();

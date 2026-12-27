@@ -77,6 +77,12 @@ static int ini_entry_handler(void *user_data, const char *name, const char *valu
 
     if (strcmp(name, "tg_bot_token") == 0) {
         copy_string(config->tg_bot_token, sizeof(config->tg_bot_token), safe_value);
+    } else if (strcmp(name, "tg_api_base") == 0 && safe_value[0] != '\0') {
+        copy_string(config->tg_api_base, sizeof(config->tg_api_base), safe_value);
+        size_t base_length = strlen(config->tg_api_base);
+        while (base_length > 0 && config->tg_api_base[base_length - 1] == '/') {
+            config->tg_api_base[--base_length] = '\0';
+        }
     } else if (strcmp(name, "tg_chat_id") == 0) {
         config->tg_chat_id = strtoll(safe_value, NULL, 10);
     } else if (strcmp(name, "tg_prefix_topic_tag") == 0) {
@@ -148,6 +154,7 @@ static int ini_entry_handler(void *user_data, const char *name, const char *valu
 
 int config_load(Config *config, const char *config_path) {
     memset(config, 0, sizeof(*config));
+    copy_string(config->tg_api_base, sizeof(config->tg_api_base), "https://api.telegram.org");
     copy_string(config->xmpp_nick, sizeof(config->xmpp_nick), "tg-bridge");
     config->xmpp_port = 5222;
     config->tg_prefix_topic_tag = true;
