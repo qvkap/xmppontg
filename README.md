@@ -11,8 +11,10 @@ curl -fsSL https://raw.githubusercontent.com/qvkap/xmppontg/main/install.sh | sh
 ```ini
 ; telegram
 tg_bot_token = 123456:ABCDEF...
+tg_api_base =
 tg_chat_id = -1001234567890
 tg_prefix_topic_tag = true
+allowed_threads = general
 
 ; xmpp
 xmpp_jid = bot@xmpp.chat
