@@ -87,6 +87,29 @@ static int ini_entry_handler(void *user_data, const char *name, const char *valu
         config->tg_chat_id = strtoll(safe_value, NULL, 10);
     } else if (strcmp(name, "tg_prefix_topic_tag") == 0) {
         config->tg_prefix_topic_tag = parse_boolean(safe_value, true);
+    } else if (strcmp(name, "allowed_threads") == 0) {
+        config->tg_allow_all_threads = false;
+        config->tg_allow_general = false;
+        config->tg_allowed_thread_count = 0;
+        char copy[512];
+        copy_string(copy, sizeof(copy), safe_value);
+        char *token = strtok(copy, ",");
+        while (token) {
+            char *trimmed = trim_whitespace(token);
+            if (trimmed[0] != '\0') {
+                if (strcasecmp(trimmed, "all") == 0 || strcmp(trimmed, "*") == 0) {
+                    config->tg_allow_all_threads = true;
+                } else if (strcasecmp(trimmed, "general") == 0 ||
+                           strcasecmp(trimmed, "null") == 0 ||
+                           strcmp(trimmed, "0") == 0) {
+                    config->tg_allow_general = true;
+                } else if (config->tg_allowed_thread_count < MAX_ROUTES) {
+                    config->tg_allowed_threads[config->tg_allowed_thread_count++] =
+                        strtoll(trimmed, NULL, 10);
+                }
+            }
+            token = strtok(NULL, ",");
+        }
     } else if (strcmp(name, "xmpp_jid") == 0) {
         copy_string(config->xmpp_jid, sizeof(config->xmpp_jid), safe_value);
     } else if (strcmp(name, "xmpp_password") == 0) {
@@ -158,6 +181,7 @@ int config_load(Config *config, const char *config_path) {
     copy_string(config->xmpp_nick, sizeof(config->xmpp_nick), "tg-bridge");
     config->xmpp_port = 5222;
     config->tg_prefix_topic_tag = true;
+    config->tg_allow_general = true;
 
     int parse_result = ini_parse(config_path, ini_entry_handler, config);
     if (parse_result < 0) {

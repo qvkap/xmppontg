@@ -583,8 +583,23 @@ static void handle_telegram_message(
         return;
     }
 
-    if (has_thread) {
-        return;
+    if (!config->tg_allow_all_threads) {
+        if (!has_thread) {
+            if (!config->tg_allow_general) {
+                return;
+            }
+        } else {
+            bool thread_allowed = false;
+            for (int idx = 0; idx < config->tg_allowed_thread_count; idx++) {
+                if (config->tg_allowed_threads[idx] == thread_id) {
+                    thread_allowed = true;
+                    break;
+                }
+            }
+            if (!thread_allowed) {
+                return;
+            }
+        }
     }
 
     yyjson_val *from_user = yyjson_obj_get(message_obj, "from");

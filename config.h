@@ -51,6 +51,10 @@ typedef struct {
     int xmpp_port;
 
     bool tg_prefix_topic_tag;
+    bool tg_allow_all_threads;
+    bool tg_allow_general;
+    int64_t tg_allowed_threads[MAX_ROUTES];
+    int tg_allowed_thread_count;
     TopicConfig topics;
 } Config;
 
