@@ -5,13 +5,7 @@ repo="qvkap/xmppontg"
 bin_name="xmpp_tg"
 url="https://github.com/${repo}/releases/latest/download/${bin_name}"
 
-if [ "$(id -u)" -eq 0 ]; then
-    install_dir="/usr/local/bin"
-else
-    install_dir="${HOME}/.local/bin"
-fi
-
-mkdir -p "${install_dir}"
+install_dir="/usr/bin"
 tmp_file="$(mktemp)"
 trap 'rm -f "${tmp_file}"' EXIT
 
@@ -26,5 +20,16 @@ else
 fi
 
 chmod +x "${tmp_file}"
-mv "${tmp_file}" "${install_dir}/${bin_name}"
+if [ "$(id -u)" -eq 0 ]; then
+    mv "${tmp_file}" "${install_dir}/${bin_name}"
+elif command -v doas >/dev/null 2>&1; then
+    doas mv "${tmp_file}" "${install_dir}/${bin_name}"
+elif command -v sudo >/dev/null 2>&1; then
+    sudo mv "${tmp_file}" "${install_dir}/${bin_name}"
+else
+    install_dir="${HOME}/.local/bin"
+    mkdir -p "${install_dir}"
+    mv "${tmp_file}" "${install_dir}/${bin_name}"
+fi
+
 printf 'installed %s/%s\n' "${install_dir}" "${bin_name}"
